@@ -85,7 +85,7 @@ Request and response frames and envelope output are capped at 64 KiB, raw mail a
 
 ## License
 
-No license has been selected for this project.
+This project is available under the [MIT License](LICENSE). Wolf Defender and other dependencies retain their own licenses.
 
 ## Test locally
 
