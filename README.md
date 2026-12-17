@@ -7,9 +7,39 @@ Safe Email MCP exposes two stdio tools with an offline Wolf Defender Base guard.
 
 Maildir retains up to 4,000 recently listed tokens per server process across all accounts. An unchanged entry keeps its token across listings in that process. Reads recheck the unique current entry in the configured inbox and verify its file identity. List the page again after a file or flag change, token eviction, or process restart.
 
+## Install and provision
+
+Requirements: Linux with procfs mounted at `/proc`, Python 3.11 or later, `/usr/bin/setpriv`, `/usr/bin/prlimit`, and a trusted Himalaya v2.2.1 executable. **Himalaya is required even for Maildir-only and synthetic configurations:** startup checks its version. For IMAP, the binary must also have IMAP support; check `himalaya --version` for `+imap`. Install the binary from the [official release](https://github.com/pimalaya/himalaya/releases/tag/v2.2.1), verify its provenance, and configure the account separately using the [Himalaya configuration reference](https://github.com/pimalaya/himalaya/blob/v2.2.1/config.sample.toml). The version check alone does not establish that the binary is trustworthy.
+
+From a checkout, with `uv` 0.12.2 installed, build and install into a dedicated environment:
+
+```sh
+SOURCE_DATE_EPOCH=1700000000 uv build --out-dir ./dist
+uv venv --python 3.14 .mcp-venv
+uv pip install --python .mcp-venv/bin/python --no-deps ./dist/safe_email_mcp-0.1.0-py3-none-any.whl
+uv venv --python 3.14 .wolf-venv
+uv pip install --python .wolf-venv/bin/python -r requirements-wolf.txt
+```
+
+The MCP wheel has no third-party runtime dependencies. The build backend and its dependencies are pinned in `pyproject.toml`; offline builds require those dependencies in a local cache or wheelhouse. The separate Wolf environment is pinned in `requirements-wolf.txt` and tested on Linux x86_64 with CPython 3.14. For offline provisioning, supply trusted wheels. Neither process downloads model assets at runtime.
+
+Download the two **Base**, not Small or Edge, assets from the exact pinned revision and verify their hashes before use. This example creates `./wolf-model`; choose a trusted location and use its absolute path in configuration:
+
+```sh
+mkdir -p wolf-model/onnx/int8_int4_embeddings_x86
+base='https://huggingface.co/patronus-studio/wolf-defender-prompt-injection/resolve/5b63e45c79e11f54abb9bb2bcff1b0e2b45338f6'
+curl -fL "$base/tokenizer.json?download=true" -o wolf-model/tokenizer.json
+curl -fL "$base/onnx/int8_int4_embeddings_x86/model.onnx?download=true" -o wolf-model/onnx/int8_int4_embeddings_x86/model.onnx
+(cd wolf-model && printf '%s\n' \
+  '609d8f4c067cd3950f88594c5a802616cea245823836ef5848ee4fc40aab5b6f  tokenizer.json' \
+  '7e8748dfd516bd2b8b755a4243158f695767dabcfc230010f2ff19d2a9b61bbb  onnx/int8_int4_embeddings_x86/model.onnx' | sha256sum -c -)
+```
+
+The worker also verifies both sizes and hashes at inference and fails closed on a mismatch. A different revision, quantization or model variant is not interchangeable merely because its filename matches. The worker caps input at 512 tokens, even though the upstream model card describes a larger context window.
+
 ## Configure the service
 
-Use Linux with procfs mounted at `/proc`, Python 3.11 or later, `/usr/bin/setpriv`, `/usr/bin/prlimit` and a trusted Himalaya v2.2.1 binary with IMAP support if you configure an IMAP account. Launch the installed `safe-email-mcp` executable or run `python3 -B -m safe_email_mcp` from the checkout.
+Launch `.mcp-venv/bin/safe-email-mcp` or run `python3 -B -m safe_email_mcp` from the checkout. The MCP client must pass the following environment variables to the server process:
 
 | Variable | Value |
 | --- | --- |
@@ -19,7 +49,7 @@ Use Linux with procfs mounted at `/proc`, Python 3.11 or later, `/usr/bin/setpri
 | `SAFE_EMAIL_WOLF_PYTHON` | Absolute path to Python in the Wolf worker environment |
 | `SAFE_EMAIL_WOLF_MODEL_DIR` | Absolute path to the directory containing the pinned Wolf tokenizer and ONNX model |
 
-For example, set `SAFE_EMAIL_ACCOUNTS='{"support":"imap","archive":"maildir"}'` for TOML sections `[accounts.support]` and `[accounts.archive]`. Aliases are case-sensitive and match `[a-z0-9][a-z0-9_-]{0,31}`. Production requests must provide an account explicitly. Himalaya resolves `--mailbox INBOX` through the trusted config, selects that IMAP mailbox and fetches by UID with `BODY.PEEK[]`. A mailbox recreation or `UIDVALIDITY` change can make a previously listed UID refer to a different message in the configured mailbox. [Himalaya configuration](https://github.com/pimalaya/himalaya/blob/v2.2.1/config.sample.toml) · [IMAP fetch implementation](https://github.com/pimalaya/himalaya/blob/v2.2.1/src/imap/backend.rs)
+For example, set `SAFE_EMAIL_ACCOUNTS='{"support":"imap","archive":"maildir"}'` for TOML sections `[accounts.support]` and `[accounts.archive]`. Aliases are case-sensitive and match `[a-z0-9][a-z0-9_-]{0,31}`. Production requests must provide an account explicitly. Keep the alias with each listed ID and use that same alias to read it. **IMAP UIDs are not bound to a previous listing or to an account by the service:** the same numeric UID can refer to different messages in different aliases, and a valid UID can be read without first listing it. Maildir tokens, by contrast, are bound to their account and process. Himalaya resolves `--mailbox INBOX` through the trusted config, selects that IMAP mailbox and fetches by UID with `BODY.PEEK[]`. A mailbox recreation or `UIDVALIDITY` change can make a previously listed UID refer to a different message in the configured mailbox. [Himalaya configuration](https://github.com/pimalaya/himalaya/blob/v2.2.1/config.sample.toml) · [IMAP fetch implementation](https://github.com/pimalaya/himalaya/blob/v2.2.1/src/imap/backend.rs)
 
 Any `gmail`, `msgraph` or `jmap` entry rejects the whole allowlist before Himalaya runs. These backends fetch bodies by account-wide ID. A message can move after a listing, so a listed ID cannot establish inbox membership at fetch time. [Gmail fetch](https://github.com/pimalaya/himalaya/blob/v2.2.1/src/gmail/backend.rs) · [Graph fetch](https://github.com/pimalaya/himalaya/blob/v2.2.1/src/msgraph/backend.rs) · [JMAP fetch](https://github.com/pimalaya/himalaya/blob/v2.2.1/src/jmap/backend.rs)
 
@@ -53,20 +83,10 @@ The server handles one request at a time. Each process permits up to 20 mail too
 
 Request and response frames and envelope output are capped at 64 KiB, raw mail at 256 KiB, decoded text at 32 KiB and guard output at 1 KiB. MIME parsing caps the number of entities and nesting depth at 64 and 10. Himalaya mail operations have a 4-second deadline and 512 MiB address-space cap. Wolf has a 15-second deadline and 2 GiB cap. Large messages may exceed the bounds even when their plain text is short.
 
-## Build and test locally
+## License
 
-The MCP wheel has no third-party runtime dependencies. The build backend and its dependencies are version-pinned in `pyproject.toml`. Build the wheel and source distribution locally with `uv` 0.12.2 and a fixed timestamp. To build offline, supply the pinned build dependencies from a local cache or wheelhouse.
+No license has been selected for this project.
 
-```sh
-SOURCE_DATE_EPOCH=1700000000 uv build --out-dir /tmp/safe-email-dist
-uv pip install --no-deps /tmp/safe-email-dist/safe_email_mcp-0.1.0-py3-none-any.whl
-```
-
-The separate Wolf environment uses the version-pinned `requirements-wolf.txt` on Linux x86_64. The tested Wolf environment uses CPython 3.14. Install from a trusted wheelhouse for offline provisioning. The MCP and guard fetch no model assets at runtime.
-
-```sh
-uv venv --python 3.14 .wolf-venv
-uv pip install --python .wolf-venv/bin/python -r requirements-wolf.txt
-```
+## Test locally
 
 Run `python3 -B -m unittest discover -v` for the default offline tests. Set only `SAFE_EMAIL_HIMALAYA`, `SAFE_EMAIL_WOLF_PYTHON` and `SAFE_EMAIL_WOLF_MODEL_DIR` to include the integration tests. They write their own temporary config and synthetic Maildir and check the real Himalaya CLI contract, real Wolf verdicts, withholding an unsafe navigation request after Wolf allows it, damaged-model rejection and preservation of message bytes and seen flags. All mail used by the suite is synthetic.
