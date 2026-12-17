@@ -1,0 +1,19 @@
+#!/usr/bin/python3
+"""Synthetic Himalaya v2.2.1 CLI, strict about command and argument order."""
+import json
+import sys
+from pathlib import Path
+
+args = sys.argv[1:]
+assert args[0] == "--config"
+config = Path(args[1])
+assert config.name == "fixture.json"
+assert args[2:8] == ["--account", "fixture", "--backend", "imap", "--log-level", "off"]
+data = json.loads(config.read_text())
+if args[8:] == ["--json", "envelope", "list", "--mailbox", "INBOX", "--page", "1", "--page-size", "20"]:
+    print(json.dumps({"queued": 0, "envelopes": data["envelopes"]}))
+elif args[8:-1] == ["message", "read", "--mailbox", "INBOX", "--raw", "--"]:
+    assert args[-1].isdigit()
+    sys.stdout.buffer.write(data["messages"][args[-1]].encode())
+else:
+    sys.exit(7)

@@ -1,0 +1,26 @@
+#!/usr/bin/python3
+"""Mock adapter decisions for synthetic protocol tests only."""
+import hashlib
+import json
+import os
+import sys
+
+req = json.load(sys.stdin)
+assert set(req) == {"version", "text"}
+assert req["version"] == 1
+assert "TEST_PRIVATE_VALUE" not in os.environ
+body = req["text"]
+if "HTML_SENTINEL" in body or "FILE_SENTINEL" in body:
+    sys.exit(8)
+if body.startswith("error"):
+    print("SENSITIVE_FIXTURE_ERROR", file=sys.stderr)
+    sys.exit(3)
+if body.startswith("score"):
+    print('{"score": 0.00001}')
+    sys.exit()
+print(json.dumps({
+    "version": 1,
+    "decision": "block" if body.startswith("block") else "allow",
+    "coverage": "partial" if body.startswith("partial") else "full",
+    "sha256": "" if body.startswith("mismatch") else hashlib.sha256(body.encode()).hexdigest(),
+}))

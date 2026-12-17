@@ -1,0 +1,27 @@
+[build-system]
+requires = [
+    "hatchling==1.33.0",
+    "packaging==26.4",
+    "pathspec==1.1.1",
+    "pluggy==1.7.0",
+    "tomlkit==0.15.2",
+    "trove-classifiers==2026.9.21.13",
+]
+build-backend = "hatchling.build"
+
+[project]
+name = "safe-email-mcp"
+version = "0.1.0"
+description = "Read-only Himalaya MCP with an offline Wolf Base guard"
+readme = "README.md"
+requires-python = ">=3.11"
+dependencies = []
+
+[project.scripts]
+safe-email-mcp = "safe_email_mcp.__main__:main"
+
+[tool.hatch.build.targets.wheel]
+packages = ["safe_email_mcp"]
+
+[tool.hatch.build.targets.sdist]
+only-include = ["safe_email_mcp", "tests", "README.md", "pyproject.toml", "requirements-wolf.txt", "PKG-INFO"]
